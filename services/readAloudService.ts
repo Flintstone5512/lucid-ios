@@ -152,3 +152,25 @@ export async function speakCardFromSettings(
   }
   return true;
 }
+
+/**
+ * Speak a word-by-word breakdown: each word in the studied language's voice,
+ * then "means", then its gloss in the known language's voice. Runs on an
+ * explicit user tap, so it speaks regardless of the read-aloud toggle.
+ */
+export async function speakExplanation(exp: {
+  sourceLanguage: string;
+  meaningLanguage: string;
+  words: { text: string; meaning: string }[];
+}) {
+  const { rate } = await loadReadAloudSettings();
+  Speech.stop();
+  for (const w of exp.words) {
+    const word = cleanForSpeech(w.text);
+    const meaning = cleanForSpeech(w.meaning);
+    if (!word || !meaning) continue;
+    Speech.speak(word, { language: exp.sourceLanguage, rate });
+    Speech.speak("means", { language: "en-US", rate });
+    Speech.speak(meaning, { language: exp.meaningLanguage, rate });
+  }
+}

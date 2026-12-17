@@ -130,3 +130,19 @@ export async function createVariationCards(params: {
   const res = await api.post("/immersive-notifications/variation-cards", params);
   return res.data.cards;
 }
+
+export interface CardExplanation {
+  sourceLanguage: string;  // language being studied, e.g. "zh-CN"
+  meaningLanguage: string; // language the glosses are in, e.g. "en-US"
+  words: { text: string; reading?: string; meaning: string }[];
+}
+
+// AI word-by-word breakdown of a card (notification "Explain" button).
+export async function explainCard(cardId: string): Promise<CardExplanation> {
+  const res = await api.post("/immersive-notifications/explain", { cardId }, { timeout: 30000 });
+  return {
+    sourceLanguage: res.data.sourceLanguage,
+    meaningLanguage: res.data.meaningLanguage,
+    words: res.data.words ?? [],
+  };
+}

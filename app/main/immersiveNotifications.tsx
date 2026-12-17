@@ -743,7 +743,7 @@ export default function ImmersiveNotificationsScreen() {
                     <Text style={styles.notifPreviewBody} numberOfLines={3}>
                       {deckFields[settings.notifBodyFieldIndex ?? 1] ?? deckFields[1] ?? "Card back"}
                     </Text>
-                    <Text style={styles.notifPreviewActions}>⏸ Pause  ✅ Got it  🔴 Hard  ⏭ Skip</Text>
+                    <Text style={styles.notifPreviewActions}>⏸ Pause  ✅ Got it  🔴 Hard  🔍 Explain</Text>
                   </View>
                 </View>
 

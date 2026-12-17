@@ -21,7 +21,7 @@ import { cancelMotivationalNotification } from "../services/motivationalNotifica
 import { loadMode } from "../services/settingsStorage";
 import { getOnboardingComplete } from "../services/storage";
 import { useRefocusStore } from "../store/useRefocusStore";
-import { speakCardFromSettings } from "../services/readAloudService";
+import { speakCardFromSettings, speakExplanation } from "../services/readAloudService";
 import { ensurePermissions } from "../utils/ensurePermissions";
 
 import * as Notifications from "expo-notifications";
@@ -510,9 +510,10 @@ async function handleDeepLink(url: string) {
         options: { opensAppToForeground: false },
       },
       {
-        identifier: "SKIP",
-        buttonTitle: "⏭ Skip",
-        options: { opensAppToForeground: false },
+        identifier: "EXPLAIN",
+        buttonTitle: "🔍 Explain",
+        // iPhone can't reliably speak from a background action, so open the app there.
+        options: { opensAppToForeground: Platform.OS === "ios" },
       },
       {
         identifier: "PAUSE",
@@ -545,6 +546,20 @@ async function handleDeepLink(url: string) {
 
       // Handle action button taps (fire-and-forget, no UI needed)
       if (actionId && actionId !== Notifications.DEFAULT_ACTION_IDENTIFIER) {
+        // Explain: AI word-by-word breakdown, spoken aloud. Keep the card in
+        // the tray so it can be explained again.
+        if (actionId === "EXPLAIN") {
+          if (cardId) {
+            bootstrapAuthToken()
+              .catch(() => {})
+              .then(() => import("../services/immersiveNotificationService"))
+              .then(({ explainCard }) => explainCard(cardId))
+              .then((exp) => speakExplanation(exp))
+              .catch((err) => console.log("⚠️ Explain failed:", err?.message));
+          }
+          return;
+        }
+
         // Action buttons don't auto-dismiss on Android — remove the card so
         // handled cards don't pile up in the tray.
         Notifications.dismissNotificationAsync(response.notification.request.identifier).catch(() => {});
@@ -564,7 +579,6 @@ async function handleDeepLink(url: string) {
         const actionMap: Record<string, "hard" | "got_it" | "skip"> = {
           HARD:   "hard",
           GOT_IT: "got_it",
-          SKIP:   "skip",
         };
         const action = actionMap[actionId];
         if (action && cardId) {
