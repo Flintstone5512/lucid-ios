@@ -30,6 +30,7 @@ import {
   WordVariation,
 } from "../../services/immersiveNotificationService";
 import api from "../../services/api";
+import CramReadAloudCard from "../../components/CramReadAloudCard";
 
 const TEN_SECONDS = 10 / 60; // ~0.1667 minutes
 const INTERVALS = [TEN_SECONDS, 0.5, 1, 2, 3, 4, 5];
@@ -797,6 +798,13 @@ export default function ImmersiveNotificationsScreen() {
             )}
           </View>
         )}
+
+        {/* READ ALOUD (per-device) */}
+        <CramReadAloudCard
+          deckFields={deckFields}
+          frontIdx={settings.notifTitleFieldIndex ?? 0}
+          backIdx={settings.notifBodyFieldIndex ?? 1}
+        />
 
         {/* CARD RANGE (single-deck mode; rotation decks set ranges inline above) */}
         {!rotationOn && (

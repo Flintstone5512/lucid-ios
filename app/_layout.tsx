@@ -21,6 +21,7 @@ import { cancelMotivationalNotification } from "../services/motivationalNotifica
 import { loadMode } from "../services/settingsStorage";
 import { getOnboardingComplete } from "../services/storage";
 import { useRefocusStore } from "../store/useRefocusStore";
+import { speakCardFromSettings } from "../services/readAloudService";
 import { ensurePermissions } from "../utils/ensurePermissions";
 
 import * as Notifications from "expo-notifications";
@@ -69,21 +70,62 @@ async function pruneCramNotifications(keep = CRAM_TRAY_KEEP) {
   );
 }
 
+// ── Read-aloud (Immersive Cram Session, per-device) ─────────────────────────
+// Cards carry their note fields in `data.fields`. Whether anything is spoken is
+// decided by THIS device's local toggle (speakCardFromSettings returns false
+// when it is off). Devices with the toggle on are sent a data-only push on
+// Android (the only kind that wakes a killed app), so we draw the notification
+// ourselves — same category + data, so the action buttons keep working.
+function parseCramData(raw: any): any | null {
+  try {
+    const data = raw?.dataString ? JSON.parse(raw.dataString) : raw;
+    return data?.type === "immersive_card" ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+let lastCramKey = "";
+function cramAlreadyHandled(d: any) {
+  const key = `${d.cardId ?? ""}@${Math.floor(Date.now() / 5000)}`;
+  if (key === lastCramKey) return true;
+  lastCramKey = key;
+  return false;
+}
+
+async function showCramLocalNotification(d: any) {
+  await Notifications.scheduleNotificationAsync({
+    content: {
+      title: d.title || "Flashcard",
+      body: d.body || "Tap to review",
+      categoryIdentifier: "CRAM_CARD",
+      data: { ...d, shownLocally: true },
+    },
+    trigger: null,
+  });
+}
+
 // Runs headlessly for every push received while the app is backgrounded or
 // killed (expo-notifications' FirebaseMessagingDelegate invokes registered
-// tasks), so the tray stays pruned even when the JS UI isn't running.
-// defineTask must be called at module top level.
-TaskManager.defineTask(CRAM_NOTIFICATION_TASK, async () => {
+// tasks), so the tray stays pruned and cards are read even when the JS UI
+// isn't running. defineTask must be called at module top level.
+TaskManager.defineTask(CRAM_NOTIFICATION_TASK, async ({ data }: any) => {
   try {
+    if (!data || "actionIdentifier" in data) return; // action taps: not a new card
+    const d = parseCramData(data.data);
+    if (d && !cramAlreadyHandled(d)) {
+      if (!data.notification) await showCramLocalNotification(d); // data-only push
+      await speakCardFromSettings(d.fields, d.frontIdx, d.backIdx);
+    }
     await pruneCramNotifications();
   } catch {}
 });
 
-if (Platform.OS === "android") {
-  Notifications.registerTaskAsync(CRAM_NOTIFICATION_TASK).catch((err) =>
-    console.log("⚠️ Could not register cram notification task:", err?.message)
-  );
-}
+// Registered on both platforms: Android runs it for background/killed pushes;
+// iOS runs it best-effort for content-available pushes.
+Notifications.registerTaskAsync(CRAM_NOTIFICATION_TASK).catch((err) =>
+  console.log("⚠️ Could not register cram notification task:", err?.message)
+);
 
 import {
   applyShield,
@@ -479,13 +521,20 @@ async function handleDeepLink(url: string) {
       },
     ]).catch(() => {});
 
-    // Android: also prune when a cram card arrives while the app is open.
-    const receivedSub =
-      Platform.OS === "android"
-        ? Notifications.addNotificationReceivedListener((notification) => {
-            if (isCramNotification(notification)) pruneCramNotifications().catch(() => {});
-          })
-        : null;
+    // Card arrives while the app is open: read it aloud (if this device has
+    // read-aloud on) and, on Android, prune the tray.
+    const receivedSub = Notifications.addNotificationReceivedListener((notification) => {
+      if (!isCramNotification(notification)) return;
+      if (Platform.OS === "android") pruneCramNotifications().catch(() => {});
+
+      const content = notification.request.content as any;
+      if (content?.data?.shownLocally) return; // our own redraw — already spoken
+      const d = parseCramData(content?.data);
+      if (!d || cramAlreadyHandled(d)) return;
+      // A data-only push delivered while the app is open has no banner.
+      if (!content.title && !content.body) showCramLocalNotification(d).catch(() => {});
+      speakCardFromSettings(d.fields, d.frontIdx, d.backIdx).catch(() => {});
+    });
 
     const sub = Notifications.addNotificationResponseReceivedListener((response) => {
       const data = response.notification.request.content.data as any;
@@ -534,7 +583,7 @@ async function handleDeepLink(url: string) {
 
     return () => {
       sub.remove();
-      receivedSub?.remove();
+      receivedSub.remove();
     };
   }, []);
 

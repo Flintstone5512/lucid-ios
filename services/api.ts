@@ -3,6 +3,7 @@ import { Platform } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { InternalAxiosRequestConfig } from "axios";
 import * as SecureStore from "expo-secure-store";
+import { loadReadAloudSettings } from "./readAloudService";
 /* =========================
    🔥 ENV SWITCH
 ========================= */
@@ -199,7 +200,10 @@ export async function sendHeartbeat(enforcement?: {
 export async function registerPushToken(token: string) {
   try {
     // platform lets the backend keep one token per device (iOS + Android on the same account)
-    await api.post("/me/push-token", { token, platform: Platform.OS });
+    // readAloud is this device's own toggle (stored locally) so every
+    // re-registration keeps the backend in sync with it.
+    const { enabled } = await loadReadAloudSettings();
+    await api.post("/me/push-token", { token, platform: Platform.OS, readAloud: enabled });
   } catch {
     // non-critical — swallow silently
   }

@@ -22,6 +22,8 @@ export default {
       deploymentTarget: "16.4",
       infoPlist: {
         ITSAppUsesNonExemptEncryption: false,
+        // Lets a cram push wake the app so read-aloud can run (best-effort on iOS)
+        UIBackgroundModes: ["remote-notification"],
         NSUserTrackingUsageDescription:
           "Lucid uses this to deliver relevant ads. No browsing activity is collected or sold.",
         NSCameraUsageDescription:
