@@ -1,0 +1,120 @@
+diff --git a/node_modules/expo-speech/android/src/main/java/expo/modules/speech/SpeechModule.kt b/node_modules/expo-speech/android/src/main/java/expo/modules/speech/SpeechModule.kt
+index 33b9587..8b70205 100644
+--- a/node_modules/expo-speech/android/src/main/java/expo/modules/speech/SpeechModule.kt
++++ b/node_modules/expo-speech/android/src/main/java/expo/modules/speech/SpeechModule.kt
+@@ -37,7 +37,16 @@ class SpeechModule : Module() {
+     }
+ 
+     OnActivityDestroys {
+-      textToSpeech.shutdown()
++      // Shut down AND reset, so the next speak/stop builds a fresh engine.
++      // Otherwise the dead instance stays cached with _ttsReady = true and
++      // all later speech silently fails.
++      synchronized(this@SpeechModule) {
++        _textToSpeech?.shutdown()
++        _textToSpeech = null
++        _ttsReady = false
++        delayedUtterances.clear()
++        delayedGetVoices.clear()
++      }
+     }
+ 
+     AsyncFunction<Boolean>("isSpeaking") {
+@@ -136,7 +145,10 @@ class SpeechModule : Module() {
+   private val isTextToSpeechReady
+     get() = _ttsReady
+ 
+-  private val textToSpeech: TextToSpeech by lazy {
++  private val textToSpeech: TextToSpeech
++    get() = synchronized(this@SpeechModule) { _textToSpeech ?: createTextToSpeech() }
++
++  private fun createTextToSpeech(): TextToSpeech {
+     val newTtsInstance = TextToSpeech(appContext.reactContext) { status: Int ->
+       if (status == TextToSpeech.SUCCESS) {
+         // synchronize because in some cases this runs on another thread and _textToSpeech is null
+@@ -169,17 +181,21 @@ class SpeechModule : Module() {
+               sendEvent(speakingErrorEvent, idToMap(utteranceId))
+             }
+           })
+-          for ((id, text, options) in delayedUtterances) {
++          val pending = delayedUtterances.toList()
++          delayedUtterances.clear()
++          for ((id, text, options) in pending) {
+             speakOut(id, text, options)
+           }
+-          for (promise in delayedGetVoices) {
++          val pendingVoices = delayedGetVoices.toList()
++          delayedGetVoices.clear()
++          for (promise in pendingVoices) {
+             promise.resolve(getVoices())
+           }
+         }
+       }
+     }
+     _textToSpeech = newTtsInstance
+-    newTtsInstance
++    return newTtsInstance
+   }
+ 
+   // Helpers
+diff --git a/node_modules/expo-speech/ios/SpeechModule.swift b/node_modules/expo-speech/ios/SpeechModule.swift
+index 485d5d3..5add70c 100644
+--- a/node_modules/expo-speech/ios/SpeechModule.swift
++++ b/node_modules/expo-speech/ios/SpeechModule.swift
+@@ -1,4 +1,5 @@
+ import ExpoModulesCore
++import AVFoundation
+ 
+ let SPEAKING_STARTED = "Exponent.speakingStarted"
+ let SPEAKING_WILL_SAY_NEXT_STRING = "Exponent.speakingWillSayNextString"
+@@ -53,6 +54,10 @@ public final class SpeechModule: Module, SpeechResultHadler {
+         synthesizer.usesApplicationAudioSession = useApplicationAudioSession
+       }
+ 
++      // Re-activate the audio session before every utterance: another audio
++      // user (expo-av, notification sound, interruption) can leave it inactive,
++      // which wedges AVSpeechSynthesizer silently after the first utterance.
++      self.activateAudioSession()
+       synthesizer.speak(utterance)
+     }
+ 
+@@ -72,7 +77,7 @@ public final class SpeechModule: Module, SpeechResultHadler {
+     }
+ 
+     AsyncFunction("stop") {
+-      synthesizer.stopSpeaking(at: .immediate)
++      self.resetSynthesizer()
+     }
+ 
+     AsyncFunction("pause") {
+@@ -88,6 +93,30 @@ public final class SpeechModule: Module, SpeechResultHadler {
+     }
+   }
+ 
++  private func activateAudioSession() {
++    let session = AVAudioSession.sharedInstance()
++    do {
++      if session.category != .playback && session.category != .playAndRecord {
++        try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
++      }
++      try session.setActive(true, options: [])
++    } catch {
++      // best effort
++    }
++  }
++
++  // stopSpeaking(.immediate) can leave a reused synthesizer stuck, so after a
++  // stop we swap in a fresh one (same delegate).
++  private func resetSynthesizer() {
++    let old = synthesizer
++    old.delegate = nil
++    old.stopSpeaking(at: .immediate)
++    let fresh = AVSpeechSynthesizer()
++    fresh.usesApplicationAudioSession = old.usesApplicationAudioSession
++    fresh.delegate = delegate
++    synthesizer = fresh
++  }
++
+   func didStart(utterance: AVSpeechUtterance) {
+     guard let utterance = utterance as? ExpoSpeechUtterance else {
+       return
