@@ -39,6 +39,7 @@ export interface RangeCard {
   index: number; // 1-based position in the whole deck
   front: string;
   back: string;
+  fields?: string[]; // all note fields (newer backend); falls back to [front, back]
 }
 
 // Cards inside a deck's card range, in the same order the notification queue uses.

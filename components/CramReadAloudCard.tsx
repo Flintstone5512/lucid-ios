@@ -9,6 +9,8 @@ import {
   READ_ALOUD_LANGUAGES,
   ReadAloudSettings,
   ReadMode,
+  TextFilter,
+  buildSideText,
   loadReadAloudSettings,
   saveReadAloudSettings,
   speakText,
@@ -20,6 +22,12 @@ const MODES: { value: ReadMode; label: string }[] = [
   { value: "front", label: "Front only" },
   { value: "back", label: "Back only" },
   { value: "both", label: "Front + Back" },
+];
+
+const FILTERS: { value: TextFilter; label: string }[] = [
+  { value: "all", label: "Everything" },
+  { value: "native", label: "Characters only (skip pinyin/Latin)" },
+  { value: "latin", label: "Latin only (pinyin/English)" },
 ];
 
 function LanguageRow({
@@ -102,19 +110,62 @@ export default function CramReadAloudCard({
 
   const showFront = s.mode === "front" || s.mode === "both";
   const showBack = s.mode === "back" || s.mode === "both";
-  const frontText = deckFields[frontIdx] ?? "";
-  const backText = deckFields[backIdx] ?? "";
+
+  function toggleField(key: "frontFields" | "backFields", idx: number, fallback: number) {
+    const current = s[key].length ? s[key] : [fallback];
+    const next = current.includes(idx) ? current.filter((i) => i !== idx) : [...current, idx].sort((a, b) => a - b);
+    // Never leave a side with nothing selected.
+    update({ [key]: next.length ? next : [fallback] } as Partial<ReadAloudSettings>);
+  }
 
   function side(
     title: string,
-    text: string,
+    fieldsKey: "frontFields" | "backFields",
+    filterKey: "frontFilter" | "backFilter",
+    defaultIdx: number,
     lang: string,
     onLang: (c: string) => void
   ) {
+    const chosen = s[fieldsKey].length ? s[fieldsKey] : [defaultIdx];
+    const filter = s[filterKey];
+    const text = buildSideText(deckFields, chosen, defaultIdx, filter);
     return (
       <View style={styles.sideBox}>
         <Text style={styles.label}>{title}</Text>
-        <Text style={styles.sample} numberOfLines={2}>
+
+        <Text style={styles.hint}>Fields to read (tap to include or skip)</Text>
+        <View style={styles.chipRow}>
+          {deckFields.map((f, i) => {
+            const on = chosen.includes(i);
+            return (
+              <Pressable
+                key={i}
+                onPress={() => toggleField(fieldsKey, i, defaultIdx)}
+                style={[styles.chip, on && styles.chipActive]}
+              >
+                <Text style={[styles.chipText, on && styles.chipTextActive]} numberOfLines={1}>
+                  {`Field ${i + 1}: ${String(f ?? "").replace(/<[^>]+>/g, " ").trim().slice(0, 12) || "…"}`}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        <Text style={[styles.hint, { marginTop: 10 }]}>Within those fields, read</Text>
+        <View style={styles.chipRow}>
+          {FILTERS.map((f) => (
+            <Pressable
+              key={f.value}
+              onPress={() => update({ [filterKey]: f.value } as Partial<ReadAloudSettings>)}
+              style={[styles.chip, filter === f.value && styles.chipActive]}
+            >
+              <Text style={[styles.chipText, filter === f.value && styles.chipTextActive]}>{f.label}</Text>
+            </Pressable>
+          ))}
+        </View>
+
+        <Text style={[styles.hint, { marginTop: 10 }]}>Will be spoken as:</Text>
+        <Text style={styles.sample} numberOfLines={3}>
           {text || "(select a deck to preview)"}
         </Text>
         <Text style={styles.hint}>Read in (pick a language, or Auto to detect it from the text)</Text>
@@ -130,7 +181,8 @@ export default function CramReadAloudCard({
     <View style={styles.card}>
       <Text style={styles.sectionTitle}>Read Aloud</Text>
       <Text style={styles.hint}>
-        Speak each cram card out loud when its notification arrives. This only
+        Speak each cram card out loud when its notification arrives (toggle
+        below). The options under it also drive the deck reader. This only
         applies to this device — your other devices keep their own setting.
       </Text>
 
@@ -147,7 +199,7 @@ export default function CramReadAloudCard({
         )}
       </View>
 
-      {s.enabled && (
+      {(
         <>
           <Text style={styles.subLabel}>What to read</Text>
           <View style={styles.chipRow}>
@@ -164,8 +216,8 @@ export default function CramReadAloudCard({
             ))}
           </View>
 
-          {showFront && side("Front", frontText, s.frontLang, (c) => update({ frontLang: c }))}
-          {showBack && side("Back", backText, s.backLang, (c) => update({ backLang: c }))}
+          {showFront && side("Front", "frontFields", "frontFilter", frontIdx, s.frontLang, (c) => update({ frontLang: c }))}
+          {showBack && side("Back", "backFields", "backFilter", backIdx, s.backLang, (c) => update({ backLang: c }))}
 
           <Text style={styles.subLabel}>Speed</Text>
           <View style={styles.chipRow}>
@@ -181,8 +233,9 @@ export default function CramReadAloudCard({
           </View>
 
           <Text style={[styles.hint, { marginTop: 14 }]}>
-            Front and back use the title and body fields chosen in Notification
-            Content above. Android reads cards even when the app is closed.
+            By default front and back use the title and body fields chosen in
+            Notification Content above; pick other fields or a filter per side
+            here. These choices also apply to the deck reader below. Android reads cards even when the app is closed.
             iPhone reads them while the app is open or recently active — iOS
             doesn't let apps speak on their own from a fully closed state.
           </Text>

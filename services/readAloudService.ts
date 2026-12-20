@@ -36,7 +36,29 @@ export type ReadAloudSettings = {
   backLang: string;
   /** Speech rate (1 = normal). */
   rate: number;
+  /**
+   * Which note fields make up each side (indexes). Empty = use the field chosen
+   * in Notification Content (title = front, body = back).
+   */
+  frontFields: number[];
+  backFields: number[];
+  /** What part of the selected text to read, per side. */
+  frontFilter: TextFilter;
+  backFilter: TextFilter;
+  /** Deck reader: seconds between front and back of one card / between cards. */
+  pauseSideSec: number;
+  pauseCardSec: number;
+  /** Deck reader: start over when the last card has been read. */
+  loop: boolean;
 };
+
+/**
+ * all    — read everything
+ * native — skip Latin letters (pinyin, romaji, English); keep Hanzi/kana/Hangul/Cyrillic.
+ *          Text with no such characters is read as-is.
+ * latin  — skip non-Latin script; keep only Latin text (e.g. just the pinyin / English)
+ */
+export type TextFilter = "all" | "native" | "latin";
 
 export const DEFAULT_READ_ALOUD: ReadAloudSettings = {
   enabled: false,
@@ -44,6 +66,13 @@ export const DEFAULT_READ_ALOUD: ReadAloudSettings = {
   frontLang: "en-US",
   backLang: "en-US",
   rate: 1,
+  frontFields: [],
+  backFields: [],
+  frontFilter: "all",
+  backFilter: "all",
+  pauseSideSec: 1.5,
+  pauseCardSec: 3,
+  loop: false,
 };
 
 export const DEFAULT_LANG = "en-US";
@@ -110,6 +139,44 @@ export function cleanForSpeech(text: string): string {
     .trim();
 }
 
+// Latin letters incl. accented/tone-marked forms (pinyin ā á ǎ à ü …) + combining marks.
+const LATIN_RUN = /[A-Za-z\u00C0-\u024F\u1E00-\u1EFF\u0300-\u036F]+/g;
+// Scripts that identify a language: Han, kana, Hangul, Cyrillic (+ CJK punctuation).
+const NATIVE_CHARS = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\u0400-\u04ff]/;
+const NON_LATIN_RUN = /[\u3000-\u30ff\u3400-\u9fff\uac00-\ud7af\u0400-\u04ff\uff00-\uffef]+/g;
+
+export function applyTextFilter(text: string, filter: TextFilter): string {
+  if (filter === "native") {
+    if (!NATIVE_CHARS.test(text)) return text; // nothing to isolate — don't go silent
+    return text
+      .replace(LATIN_RUN, " ")
+      .replace(/\s+([，。！？、,.!?])/g, "$1")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+  if (filter === "latin") {
+    return text.replace(NON_LATIN_RUN, " ").replace(/\s+/g, " ").trim();
+  }
+  return text;
+}
+
+/**
+ * Build the text for one side of a card: the chosen fields (or the default
+ * notification field), cleaned, joined, then filtered.
+ */
+export function buildSideText(
+  fields: string[],
+  chosen: number[] | undefined,
+  defaultIdx: number,
+  filter: TextFilter
+): string {
+  const idxs = chosen && chosen.length ? chosen : [defaultIdx];
+  const parts = idxs
+    .map((i) => applyTextFilter(cleanForSpeech(fields[i] ?? ""), filter))
+    .filter(Boolean);
+  return parts.join(". ");
+}
+
 export function stopSpeaking() {
   Speech.stop();
 }
@@ -135,13 +202,20 @@ export async function speakCardFromSettings(
 ): Promise<boolean> {
   const s = await loadReadAloudSettings();
   if (!s.enabled || !Array.isArray(fields)) return false;
+  if (deckPlaybackActive) return false; // the deck reader owns the speaker
 
   const segments: { text: string; lang: string }[] = [];
   if (s.mode === "front" || s.mode === "both") {
-    segments.push({ text: cleanForSpeech(fields[frontIdx] ?? ""), lang: s.frontLang });
+    segments.push({
+      text: buildSideText(fields, s.frontFields, frontIdx, s.frontFilter),
+      lang: s.frontLang,
+    });
   }
   if (s.mode === "back" || s.mode === "both") {
-    segments.push({ text: cleanForSpeech(fields[backIdx] ?? ""), lang: s.backLang });
+    segments.push({
+      text: buildSideText(fields, s.backFields, backIdx, s.backFilter),
+      lang: s.backLang,
+    });
   }
   const usable = segments.filter((seg) => seg.text);
   if (!usable.length) return false;
@@ -172,5 +246,139 @@ export async function speakExplanation(exp: {
     Speech.speak(word, { language: exp.sourceLanguage, rate });
     Speech.speak("means", { language: "en-US", rate });
     Speech.speak(meaning, { language: exp.meaningLanguage, rate });
+  }
+}
+
+/* =========================
+   DECK READER (presentation mode)
+========================= */
+
+let deckPlaybackActive = false;
+let deckRunId = 0;
+let cancelWaiters: (() => void)[] = [];
+
+export type DeckReaderCard = { id: string; fields: string[] };
+
+export type DeckReaderProgress = {
+  index: number; // 0-based position in the list
+  total: number;
+  side: "front" | "back" | null;
+  text: string;
+  pass: number;
+};
+
+function wait(ms: number, runId: number): Promise<void> {
+  return new Promise((resolve) => {
+    if (runId !== deckRunId) return resolve();
+    const t = setTimeout(done, ms);
+    function done() {
+      clearTimeout(t);
+      cancelWaiters = cancelWaiters.filter((w) => w !== done);
+      resolve();
+    }
+    cancelWaiters.push(done);
+  });
+}
+
+function speakAndWait(text: string, language: string, rate: number, runId: number): Promise<void> {
+  return new Promise((resolve) => {
+    if (runId !== deckRunId) return resolve();
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(safety);
+      cancelWaiters = cancelWaiters.filter((w) => w !== finish);
+      resolve();
+    };
+    // Safety net: if the engine never reports back, don't hang the whole deck.
+    const safety = setTimeout(finish, 15000 + (text.length * 400) / Math.max(rate, 0.25));
+    cancelWaiters.push(finish);
+    Speech.speak(text, {
+      language,
+      rate,
+      onDone: finish,
+      onStopped: finish,
+      onError: finish,
+    });
+  });
+}
+
+export function isDeckPlaybackActive() {
+  return deckPlaybackActive;
+}
+
+export function stopDeckPlayback() {
+  deckRunId++;
+  deckPlaybackActive = false;
+  const waiters = cancelWaiters;
+  cancelWaiters = [];
+  waiters.forEach((w) => w());
+  Speech.stop();
+}
+
+/**
+ * Read a list of cards back to back, with pauses, using this device's saved
+ * mode / languages / field choices / filters. Resolves when finished or stopped.
+ * `startAt` starts from a given card index (used for previous/next).
+ */
+export async function playDeck(
+  cards: DeckReaderCard[],
+  opts: {
+    frontIdx: number;
+    backIdx: number;
+    startAt?: number;
+    onProgress?: (p: DeckReaderProgress) => void;
+  }
+): Promise<void> {
+  stopDeckPlayback();
+  const s = await loadReadAloudSettings();
+  const runId = ++deckRunId;
+  deckPlaybackActive = true;
+  const alive = () => runId === deckRunId;
+  const pauseSide = Math.max(0, s.pauseSideSec) * 1000;
+  const pauseCard = Math.max(0, s.pauseCardSec) * 1000;
+  const wantFront = s.mode === "front" || s.mode === "both";
+  const wantBack = s.mode === "back" || s.mode === "both";
+
+  try {
+    let pass = 1;
+    let start = opts.startAt ?? 0;
+    while (alive()) {
+      let spokeAnything = false;
+      for (let i = start; i < cards.length && alive(); i++) {
+        const fields = cards[i].fields;
+        const sides: { side: "front" | "back"; text: string; lang: string }[] = [];
+        if (wantFront) {
+          sides.push({
+            side: "front",
+            text: buildSideText(fields, s.frontFields, opts.frontIdx, s.frontFilter),
+            lang: s.frontLang,
+          });
+        }
+        if (wantBack) {
+          sides.push({
+            side: "back",
+            text: buildSideText(fields, s.backFields, opts.backIdx, s.backFilter),
+            lang: s.backLang,
+          });
+        }
+        const usable = sides.filter((x) => x.text);
+        for (let k = 0; k < usable.length && alive(); k++) {
+          const seg = usable[k];
+          spokeAnything = true;
+          opts.onProgress?.({ index: i, total: cards.length, side: seg.side, text: seg.text, pass });
+          await speakAndWait(seg.text, resolveLang(seg.lang, seg.text), s.rate, runId);
+          if (k < usable.length - 1) await wait(pauseSide, runId);
+        }
+        if (alive() && i < cards.length - 1) await wait(pauseCard, runId);
+      }
+      if (!alive() || !s.loop || !spokeAnything) break;
+      pass++;
+      start = 0;
+      await wait(pauseCard, runId);
+    }
+  } finally {
+    if (runId === deckRunId) deckPlaybackActive = false;
   }
 }

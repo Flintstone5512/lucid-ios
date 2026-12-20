@@ -31,6 +31,7 @@ import {
 } from "../../services/immersiveNotificationService";
 import api from "../../services/api";
 import CramReadAloudCard from "../../components/CramReadAloudCard";
+import CramDeckReader from "../../components/CramDeckReader";
 
 const TEN_SECONDS = 10 / 60; // ~0.1667 minutes
 const INTERVALS = [TEN_SECONDS, 0.5, 1, 2, 3, 4, 5];
@@ -805,6 +806,26 @@ export default function ImmersiveNotificationsScreen() {
           frontIdx={settings.notifTitleFieldIndex ?? 0}
           backIdx={settings.notifBodyFieldIndex ?? 1}
         />
+
+        {/* DECK READER (presentation mode, per-device) */}
+        {(() => {
+          const entry = rotationOn
+            ? (settings.rotationDecks ?? []).find((e) => String(e.deckId) === String(settings.deckId))
+            : null;
+          const rs = entry ? entry.cardRangeStart ?? null : parseRangeText(rangeStartText);
+          const re = entry ? entry.cardRangeEnd ?? null : parseRangeText(rangeEndText);
+          return (
+            <CramDeckReader
+              deckId={settings.deckId ? String(settings.deckId) : null}
+              rangeStart={rs === "invalid" ? null : rs}
+              rangeEnd={re === "invalid" ? null : re}
+              subDeckCardIds={(entry ? entry.subDeckCardIds : settings.subDeckCardIds) ?? []}
+              retiredCardIds={settings.retiredCardIds ?? []}
+              frontIdx={settings.notifTitleFieldIndex ?? 0}
+              backIdx={settings.notifBodyFieldIndex ?? 1}
+            />
+          );
+        })()}
 
         {/* CARD RANGE (single-deck mode; rotation decks set ranges inline above) */}
         {!rotationOn && (
