@@ -161,6 +161,24 @@ export function applyTextFilter(text: string, filter: TextFilter): string {
 }
 
 /**
+ * Chinese/Japanese/Korean voices read ASCII "." as "dot" (点 / diǎn) and dashes
+ * as "gàng". For text in those scripts, turn them into proper pause marks.
+ * Periods between digits (3.5) are kept.
+ */
+export function normalizeForNativeSpeech(text: string): string {
+  if (!NATIVE_CHARS.test(text)) return text;
+  return text
+    .replace(/(\d)?\.(\d)?/g, (m, a, b) => (a && b ? m : `${a ?? ""}。${b ?? ""}`))
+    .replace(/\s*[-\u2010-\u2015~]+\s*/g, "，")
+    .replace(/\s*([。，！？、])\s*/g, "$1")
+    .replace(/[，、]*([。！？])[。，、]*/g, "$1")
+    .replace(/[，、]{2,}/g, "，")
+    .replace(/^[。，！？、]+/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
  * Build the text for one side of a card: the chosen fields (or the default
  * notification field), cleaned, joined, then filtered.
  */
@@ -174,7 +192,7 @@ export function buildSideText(
   const parts = idxs
     .map((i) => applyTextFilter(cleanForSpeech(fields[i] ?? ""), filter))
     .filter(Boolean);
-  return parts.join(". ");
+  return normalizeForNativeSpeech(parts.join(". "));
 }
 
 export function stopSpeaking() {
