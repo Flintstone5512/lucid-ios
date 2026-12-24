@@ -58,7 +58,7 @@ index 33b9587..8b70205 100644
  
    // Helpers
 diff --git a/node_modules/expo-speech/ios/SpeechModule.swift b/node_modules/expo-speech/ios/SpeechModule.swift
-index 485d5d3..f81e3fa 100644
+index 485d5d3..36c354c 100644
 --- a/node_modules/expo-speech/ios/SpeechModule.swift
 +++ b/node_modules/expo-speech/ios/SpeechModule.swift
 @@ -1,4 +1,5 @@
@@ -87,15 +87,17 @@ index 485d5d3..f81e3fa 100644
      }
  
      AsyncFunction("pause") {
-@@ -88,6 +93,29 @@ public final class SpeechModule: Module, SpeechResultHadler {
+@@ -88,6 +93,31 @@ public final class SpeechModule: Module, SpeechResultHadler {
      }
    }
  
 +  private func activateAudioSession() {
 +    let session = AVAudioSession.sharedInstance()
 +    do {
-+      if session.category != .playback && session.category != .playAndRecord {
-+        try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
++      // .mixWithOthers keeps Spotify/Pandora/etc. playing underneath the voice
++      // (no ducking, no interruption); .playback lets it speak with the silent switch on.
++      if session.category != .playback || !session.categoryOptions.contains(.mixWithOthers) {
++        try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
 +      }
 +      try session.setActive(true, options: [])
 +    } catch {

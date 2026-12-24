@@ -34,6 +34,21 @@ export async function applyShield(): Promise<{ ok: boolean }> {
   return ScreenTimeModule.applyShield();
 }
 
+/**
+ * For automatic re-applies (app launch / foreground). Unlike applyShield(), this
+ * does nothing when the user has turned blocking off — applyShield() flips the
+ * "blocking enabled" flag back on, so calling it automatically re-enabled blocking.
+ */
+export async function reapplyShieldIfEnabled(): Promise<{ ok: boolean; skipped?: boolean }> {
+  if (!ScreenTimeModule) return unavailable;
+  try {
+    if (ScreenTimeModule.isBlockingEnabled && !(await ScreenTimeModule.isBlockingEnabled())) {
+      return { ok: true, skipped: true };
+    }
+  } catch {}
+  return ScreenTimeModule.applyShield();
+}
+
 export async function clearShield(): Promise<{ ok: boolean }> {
   if (!ScreenTimeModule) return unavailable;
   return ScreenTimeModule.clearShield();

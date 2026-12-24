@@ -162,6 +162,15 @@ public class ScreenTimeModule: Module {
       return ["ok": true]
     }
 
+    // False only when the user has explicitly turned blocking off (clearShield).
+    // Never set (fresh install / old data) counts as enabled.
+    AsyncFunction("isBlockingEnabled") { () -> Bool in
+      if let flag = self.sharedDefaults?.object(forKey: "blockingEnabled") as? Bool {
+        return flag
+      }
+      return true
+    }
+
     AsyncFunction("clearShield") { () -> [String: Any] in
       // Mark blocking as disabled so the DeviceActivity extension won't re-apply
       // the shield on interval resets (midnight, reboot) while blocking is off.

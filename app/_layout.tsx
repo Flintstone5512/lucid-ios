@@ -134,7 +134,7 @@ import {
   grantAndroidUnlock,
   hideBlockingOverlay,
 } from "../services/nativeBridge";
-import { checkAndClearPendingSession } from "../modules/screen-time";
+import { checkAndClearPendingSession, reapplyShieldIfEnabled } from "../modules/screen-time";
 
 SplashScreen.preventAutoHideAsync();
 
@@ -338,7 +338,7 @@ async function handleDeepLink(url: string) {
           // cold open resets the usage counter, desynchronizing the
           // pre-scheduled JS notification from the actual threshold event.
           // Monitoring is only started from settings save and after sessions.
-          applyShield().catch(() => {});
+          reapplyShieldIfEnabled().catch(() => {});
         } else {
           router.replace("/screens/IOSScreenTimeSetupScreen");
         }
@@ -397,7 +397,7 @@ async function handleDeepLink(url: string) {
         if (Platform.OS === "ios") {
           // Reapply shield on every foreground in case ManagedSettingsStore was
           // cleared by a device restart or system event while the app was backgrounded.
-          applyShield().catch(() => {});
+          reapplyShieldIfEnabled().catch(() => {});
 
           try {
             // Primary: check flag set by DeviceActivityMonitor extension
